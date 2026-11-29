@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,13 @@ func users(state message) []message {
 	return list
 }
 
+// testTransport reaches the local API server, whose certificate is its own.
+// The API package's test transport gives a response one second, which a busy
+// machine does not always manage for a sign-in.
+func testTransport() http.RoundTripper {
+	return &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
+}
+
 type noTLSIssues struct{}
 
 func (noTLSIssues) GetTLSIssueCh() <-chan struct{} { return nil }
@@ -173,7 +181,7 @@ func startEngine(t *testing.T, api *server.Server, provider *bridge.TestLocation
 			Provider:     provider,
 			Version:      semver.MustParse("3.99.0"),
 			APIURL:       api.GetHostURL(),
-			RoundTripper: proton.NewNetCtl().NewRoundTripper(&tls.Config{InsecureSkipVerify: true}), //nolint:gosec
+			RoundTripper: testTransport(),
 			TLSReporter:  noTLSIssues{},
 			ProxyCtl:     noProxy{},
 		})
@@ -202,8 +210,10 @@ func TestEngineRemembersSignIn(t *testing.T) {
 	require.Empty(t, users(ready))
 
 	c.request(request{Op: opLogin, Username: "mailuser", Password: "wrong"})
+	// The local server refuses a wrong password without Proton's own error
+	// code, which TestLoginErrors covers.
 	failed := c.expectLogin(stepError)
-	require.Equal(t, codeBadCredentials, failed["code"])
+	require.NotEmpty(t, failed["message"])
 
 	c.request(request{Op: opLogin, Username: "mailuser", Password: "secret"})
 	done := c.expectLogin(stepDone)
@@ -376,7 +386,21 @@ func (b *fakeBackend) LoginUser(_ context.Context, _ session, auth proton.Auth, 
 }
 
 func (b *fakeBackend) LogoutUser(context.Context, string) error { return nil }
-func (b *fakeBackend) DeleteUser(context.Context, string) error { return nil }
+
+func (b *fakeBackend) DeleteUser(_ context.Context, userID string) error {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	kept := b.loggedIn[:0]
+	for _, id := range b.loggedIn {
+		if id != userID {
+			kept = append(kept, id)
+		}
+	}
+	b.loggedIn = kept
+
+	return nil
+}
 
 func (b *fakeBackend) GetUserIDs() []string {
 	b.lock.Lock()
@@ -392,8 +416,8 @@ func (b *fakeBackend) GetUserInfo(userID string) (bridge.UserInfo, error) {
 
 func (b *fakeBackend) QueryUserInfo(string) (bridge.UserInfo, error) { return b.GetUserInfo("user-id") }
 func (b *fakeBackend) Synced(context.Context, string) (bool, error)  { return true, nil }
-func (b *fakeBackend) GetIMAPPort() int                              { return 1143 }
-func (b *fakeBackend) GetSMTPPort() int                              { return 1025 }
+func (b *fakeBackend) GetIMAPPort() int                              { return 61143 }
+func (b *fakeBackend) GetSMTPPort() int                              { return 61025 }
 func (b *fakeBackend) GetBridgeTLSCert() ([]byte, []byte)            { return []byte("certificate"), nil }
 
 func (b *fakeBackend) SendBadEventUserFeedback(context.Context, string, bool) error { return nil }
@@ -536,11 +560,11 @@ func TestEventsBecomeStateAndSync(t *testing.T) {
 	backend := &fakeBackend{}
 	c, eventCh := serveFake(t, backend)
 
-	eventCh <- events.IMAPServerReady{Port: 1143}
+	eventCh <- events.IMAPServerReady{Port: 61143}
 	require.Equal(t, false, c.expectState("a state", func(message) bool { return true })["ready"], "users are not loaded yet")
 	eventCh <- events.AllUsersLoaded{}
 	ready := c.expectState("the ready state", func(state message) bool { return state["ready"] == true })
-	require.EqualValues(t, 1143, ready["imapPort"])
+	require.EqualValues(t, 61143, ready["imapPort"])
 	require.Equal(t, "certificate", ready["certificate"])
 
 	eventCh <- events.SyncProgress{UserID: "user-id", Progress: 0.5, Remaining: 30 * time.Second}

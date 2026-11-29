@@ -260,6 +260,12 @@ func prepareVault(v *vault.Vault) error {
 		return err
 	}
 
+	// Every message is in one of the folders already. A client that reads
+	// them all would download each message a second time from All Mail.
+	if err := v.SetShowAllMail(false); err != nil {
+		return err
+	}
+
 	// The client's package brings a new engine; usage reports are the Bridge application's.
 	if err := v.SetAutoUpdate(false); err != nil {
 		return err

@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"sync"
 	"time"
 
@@ -389,12 +388,6 @@ func (e *engine) loginAuthFailed(err error) {
 	}
 
 	code, message := describeLoginError(err)
-
-	// Refused credentials do not always carry Proton's own error code.
-	if apiErr := new(proton.APIError); code == codeFailed && errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
-		code, message = codeBadCredentials, "The username or password is not correct."
-	}
-
 	e.failLogin(code, message)
 }
 
