@@ -23,6 +23,10 @@ dialog, allow the installed Bridge to read its vault key. No insecure fallback
 is used. Authorization has been granted on the validation laptop, and the
 installed GUI successfully connected to the engine after the package update.
 
+air/OS Mail does not need this application: it runs the same engine as a
+helper of its own and signs in to Proton in its Accounts window. See
+[the mail engine helper](MAIL_ENGINE.md).
+
 Implemented so far:
 
 - Native BKeyStore credential helper with service isolation, retrieval, listing,
